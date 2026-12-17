@@ -7,9 +7,11 @@ struct CamicRing {
     static const unsigned kSize = 65536;            // power of two, > kCap
     static const unsigned kFrame = 8;               // 48 kHz stereo int32: the mic pin's only format
     static const unsigned kCap = 48 * kFrame * 60;  // keep at most 60 ms so latency cannot grow
+    static const unsigned kStart = 48 * kFrame * 20;  // after running dry, buffer 20 ms so Wi-Fi jitter doesn't click
 
     unsigned char data[kSize];
     unsigned long long head, tail;  // total bytes written / read
+    bool playing;
 
     void Write(const unsigned char* p, unsigned n) {
         n -= n % kFrame;
@@ -28,8 +30,11 @@ struct CamicRing {
 
     // Fills all n bytes: buffered audio first, silence for the rest.
     void Read(unsigned char* p, unsigned n) {
-        unsigned have = (unsigned)(head - tail), m = n < have ? n : have;
+        unsigned have = (unsigned)(head - tail);
+        if (!playing && have < kStart) have = 0;
+        unsigned m = n < have ? n : have;
         m -= m % kFrame;
+        playing = m == n;
         for (unsigned i = 0; i < m;) {
             unsigned at = (unsigned)(tail % kSize), run = m - i < kSize - at ? m - i : kSize - at;
             memcpy(p + i, data + at, run);

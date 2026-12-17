@@ -25,6 +25,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: x64  # the NuGet WDK only finds stampinf/infverif from 64-bit MSBuild
       - run: nuget restore windows\driver\packages.config -PackagesDirectory windows\driver\packages
       - run: msbuild windows\driver\SimpleAudioSample.sln -t:rebuild -p:Configuration=Release -p:Platform=x64 -p:TargetVersion=Windows10 -m -noLogo -clp:Verbosity=m
       - run: Get-ChildItem -Recurse windows\driver -Include *.sys,*.inf,*.cat,*.cer | ForEach-Object FullName

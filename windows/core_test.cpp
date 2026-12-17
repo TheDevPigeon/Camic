@@ -1,4 +1,5 @@
 #undef NDEBUG  // keep asserts in Release builds
+#include <algorithm>
 #include "core.h"
 #include "driver/Source/Inc/camicmic.h"
 #include <cassert>
@@ -66,9 +67,13 @@ int main() {
     ring->head = ring->tail = 0;
     std::vector<uint8_t> in(CamicRing::kCap * 3), outb(CamicRing::kCap + 16, 0xAA);
     for (size_t i = 0; i < in.size(); i++) in[i] = uint8_t(i * 7);
-    ring->Write(in.data(), 21);  // trimmed to 16 (whole frames)
+    ring->Write(in.data(), 21);  // trimmed to 16 (whole frames), under kStart: still silent
     ring->Read(outb.data(), 24);
-    assert(memcmp(outb.data(), in.data(), 16) == 0 && outb[16] == 0 && outb[23] == 0);
+    assert(std::all_of(outb.begin(), outb.begin() + 24, [](uint8_t v) { return v == 0; }));
+    ring->Write(in.data() + 16, CamicRing::kStart - 16);  // kStart buffered: plays from the first byte
+    ring->Read(outb.data(), CamicRing::kStart / 2);
+    ring->Read(outb.data() + CamicRing::kStart / 2, CamicRing::kStart / 2 + 8);  // keeps playing below kStart, then runs dry
+    assert(memcmp(outb.data(), in.data(), CamicRing::kStart) == 0 && outb[CamicRing::kStart] == 0 && !ring->playing);
     for (int round = 0; round < 10; round++) {  // pushes head well past kSize
         ring->Write(in.data(), CamicRing::kCap);
         ring->Write(in.data() + CamicRing::kCap, 800);  // over cap: oldest 800 bytes dropped
