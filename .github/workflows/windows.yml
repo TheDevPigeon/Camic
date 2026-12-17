@@ -24,6 +24,7 @@ jobs:
     runs-on: windows-2025-vs2026
     steps:
       - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
       - run: nuget restore windows\driver\packages.config -PackagesDirectory windows\driver\packages
       - run: msbuild windows\driver\SimpleAudioSample.sln -t:rebuild -p:Configuration=Release -p:Platform=x64 -p:TargetVersion=Windows10 -m -noLogo -clp:Verbosity=m
       - run: Get-ChildItem -Recurse windows\driver -Include *.sys,*.inf,*.cat,*.cer | ForEach-Object FullName

@@ -75,9 +75,20 @@ void CamicMicRead(_Out_writes_bytes_(n) BYTE* p, _In_ ULONG n)
     KeReleaseSpinLock(&g_CamicLock, irql);
 }
 
+// Installed for every IRP type: PortCls's handlers assume a PortCls device and must never see
+// an IRP for the control device (e.g. a DeviceIoControl or ReadFile on \\.\CamicMic).
 _Dispatch_type_(IRP_MJ_CREATE)
 _Dispatch_type_(IRP_MJ_CLOSE)
+_Dispatch_type_(IRP_MJ_CLEANUP)
 _Dispatch_type_(IRP_MJ_WRITE)
+_Dispatch_type_(IRP_MJ_READ)
+_Dispatch_type_(IRP_MJ_DEVICE_CONTROL)
+_Dispatch_type_(IRP_MJ_INTERNAL_DEVICE_CONTROL)
+_Dispatch_type_(IRP_MJ_FLUSH_BUFFERS)
+_Dispatch_type_(IRP_MJ_QUERY_SECURITY)
+_Dispatch_type_(IRP_MJ_SET_SECURITY)
+_Dispatch_type_(IRP_MJ_POWER)
+_Dispatch_type_(IRP_MJ_SYSTEM_CONTROL)
 DRIVER_DISPATCH CamicDispatch;
 
 #pragma code_seg()
@@ -89,19 +100,32 @@ NTSTATUS CamicDispatch(_In_ DEVICE_OBJECT* DeviceObject, _Inout_ IRP* Irp)
         return g_PcDispatch[stack->MajorFunction](DeviceObject, Irp);  // PortCls device: unchanged path
     }
 
+    NTSTATUS status = STATUS_SUCCESS;
     ULONG_PTR written = 0;
-    if (stack->MajorFunction == IRP_MJ_WRITE && Irp->AssociatedIrp.SystemBuffer != NULL)
+    switch (stack->MajorFunction)
     {
-        KIRQL irql;
-        KeAcquireSpinLock(&g_CamicLock, &irql);
-        g_CamicRing.Write(static_cast<const unsigned char*>(Irp->AssociatedIrp.SystemBuffer), stack->Parameters.Write.Length);
-        KeReleaseSpinLock(&g_CamicLock, irql);
-        written = stack->Parameters.Write.Length;
+    case IRP_MJ_CREATE:
+    case IRP_MJ_CLOSE:
+    case IRP_MJ_CLEANUP:
+        break;
+    case IRP_MJ_WRITE:
+        if (Irp->AssociatedIrp.SystemBuffer != NULL)
+        {
+            KIRQL irql;
+            KeAcquireSpinLock(&g_CamicLock, &irql);
+            g_CamicRing.Write(static_cast<const unsigned char*>(Irp->AssociatedIrp.SystemBuffer), stack->Parameters.Write.Length);
+            KeReleaseSpinLock(&g_CamicLock, irql);
+            written = stack->Parameters.Write.Length;
+        }
+        break;
+    default:
+        status = STATUS_INVALID_DEVICE_REQUEST;
+        break;
     }
-    Irp->IoStatus.Status = STATUS_SUCCESS;
+    Irp->IoStatus.Status = status;
     Irp->IoStatus.Information = written;
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
-    return STATUS_SUCCESS;
+    return status;
 }
 
 //-----------------------------------------------------------------------------
@@ -393,14 +417,13 @@ Return Value:
     DriverObject->MajorFunction[IRP_MJ_PNP] = PnpHandler;
 
     //
-    // Camic: route create/close/write through CamicDispatch, which hands PortCls its own IRPs.
+    // Camic: every IRP goes through CamicDispatch, which hands PortCls (and PnpHandler) their own.
     //
     {
-        static const UCHAR hooked[] = { IRP_MJ_CREATE, IRP_MJ_CLOSE, IRP_MJ_WRITE };
-        for (ULONG i = 0; i < ARRAYSIZE(hooked); i++)
+        for (ULONG i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; i++)
         {
-            g_PcDispatch[hooked[i]] = DriverObject->MajorFunction[hooked[i]];
-            DriverObject->MajorFunction[hooked[i]] = CamicDispatch;
+            g_PcDispatch[i] = DriverObject->MajorFunction[i];
+            DriverObject->MajorFunction[i] = CamicDispatch;
         }
 
         UNICODE_STRING name = RTL_CONSTANT_STRING(L"\\Device\\CamicMic");
