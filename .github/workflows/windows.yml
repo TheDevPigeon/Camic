@@ -34,5 +34,5 @@ jobs:
         with:
           name: camic-mic-driver
           path: |
-            windows/driver/**/package/*
-            windows/driver/**/*.cer
+            windows/driver/x64/Release/package/*
+            windows/driver/x64/Release/package.cer
