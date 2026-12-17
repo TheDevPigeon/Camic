@@ -34,6 +34,12 @@ class MainActivity : Activity() {
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 96, 48, 48)
+            // Android 15 draws apps under the status bar; without this the address is hidden behind it.
+            setOnApplyWindowInsetsListener { v, i ->
+                @Suppress("DEPRECATION")
+                v.setPadding(48 + i.systemWindowInsetLeft, 96 + i.systemWindowInsetTop, 48 + i.systemWindowInsetRight, 48)
+                i
+            }
             addView(info)
             addView(mic)
             addView(cam)
