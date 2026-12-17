@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(camic CXX)
 set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")  # no VC++ redistributable needed
 add_compile_definitions(UNICODE _UNICODE NOMINMAX _WIN32_WINNT=0x0A00)
 
 add_executable(camic WIN32 camic.cpp)
