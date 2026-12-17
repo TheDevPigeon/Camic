@@ -17,6 +17,8 @@ To build locally instead: Visual Studio 2022 with "Desktop development with C++"
 
 ## One-time setup (PC)
 
+**Camera only:** do steps 5 and 6 and skip the rest. Secure Boot can stay on, and `camic.exe` reports that the mic is off.
+
 The microphone driver is test-signed, not signed by Microsoft. Windows only loads it in **test mode**:
 - Secure Boot must be off, and Windows shows a "Test Mode" watermark.
 - Games with kernel anti-cheat (Valorant, FACEIT and others) refuse to run in test mode.

@@ -191,7 +191,7 @@ static void run(std::wstring host) {
         Audio audio;
         Decoder dec;
         bool audio_ok = audio.init(), video_ok = dec.init();
-        status(std::wstring(L"Connected. ") + (audio_ok ? L"Mic -> Camic Phone Microphone. " : L"Camic mic driver not installed, no audio. ") +
+        status(std::wstring(L"Connected. ") + (audio_ok ? L"Mic -> Camic Phone Microphone. " : L"No mic: the Camic mic driver is not installed (it needs Secure Boot off). ") +
                (video_ok ? L"" : L"H.264 decoder failed, no video."));
 
         auto read = [s](uint8_t* p, size_t n) {
