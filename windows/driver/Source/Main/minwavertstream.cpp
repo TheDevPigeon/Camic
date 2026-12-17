@@ -1387,6 +1387,9 @@ VOID CMiniportWaveRTStream::UpdatePosition
     m_ullDmaTimeStamp = hnsCurrentTime;
 }
 
+// Camic: fills the buffer with phone audio, or silence (adapter.cpp).
+void CamicMicRead(_Out_writes_bytes_(n) BYTE* p, _In_ ULONG n);
+
 //=============================================================================
 #pragma code_seg()
 VOID CMiniportWaveRTStream::WriteBytes
@@ -1413,7 +1416,7 @@ ByteDisplacement - # of bytes to process.
     {
         ULONG runWrite = min(ByteDisplacement, m_ulDmaBufferSize - bufferOffset);
         
-        m_ToneGenerator.GenerateSine(m_pDmaBuffer + bufferOffset, runWrite);
+        CamicMicRead(m_pDmaBuffer + bufferOffset, runWrite);
            	
         bufferOffset = (bufferOffset + runWrite) % m_ulDmaBufferSize;
         ByteDisplacement -= runWrite;

@@ -70,6 +70,16 @@ inline void scale_nv12(const uint8_t* src, int pitch, int alloc_h, int sw, int s
     }
 }
 
+// Phone audio (48 kHz mono int16) to the Camic mic driver's format (48 kHz stereo int32).
+inline void pcm16_to_mic(const uint8_t* src, size_t bytes, std::vector<int32_t>& out) {
+    out.resize(bytes / 2 * 2);
+    for (size_t i = 0; i < bytes / 2; i++) {
+        int16_t s;
+        memcpy(&s, src + 2 * i, 2);
+        out[2 * i] = out[2 * i + 1] = int32_t(s) * 65536;
+    }
+}
+
 inline void black_nv12(uint8_t* dst) {
     memset(dst, 16, kW * kH);
     memset(dst + kW * kH, 128, kW * kH / 2);

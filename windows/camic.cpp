@@ -1,4 +1,4 @@
-// camic.exe: connects to the phone, plays its audio into VB-CABLE and feeds its video to "Camic Camera".
+// camic.exe: connects to the phone, feeds its audio to the Camic microphone and its video to "Camic Camera".
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
@@ -8,16 +8,12 @@
 #include <mftransform.h>
 #include <mfvirtualcamera.h>
 #include <wmcodecdsp.h>
-#include <mmdeviceapi.h>
-#include <audioclient.h>
 #include <wrl/client.h>
 #include <atomic>
 #include <memory>
 #include <string>
 #include <thread>
 #include "core.h"
-#include <initguid.h>
-#include <functiondiscoverykeys_devpkey.h>
 
 using Microsoft::WRL::ComPtr;
 
@@ -34,54 +30,24 @@ static std::wstring hex(HRESULT hr) {
     return b;
 }
 
-// Plays 48 kHz mono PCM16 into the VB-CABLE render device.
+// Sends phone audio to the Camic microphone driver (windows/driver).
 struct Audio {
-    ComPtr<IAudioClient> client;
-    ComPtr<IAudioRenderClient> render;
-    UINT32 frames = 0;
+    HANDLE dev = INVALID_HANDLE_VALUE;
+    std::vector<int32_t> mic;
 
     bool init() {
-        ComPtr<IMMDeviceEnumerator> en;
-        ComPtr<IMMDeviceCollection> all;
-        ComPtr<IMMDevice> cable;
-        UINT n = 0;
-        if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en))) ||
-            FAILED(en->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &all)) || FAILED(all->GetCount(&n)))
-            return false;
-        for (UINT i = 0; i < n && !cable; i++) {
-            ComPtr<IMMDevice> d;
-            ComPtr<IPropertyStore> props;
-            PROPVARIANT name;
-            PropVariantInit(&name);
-            if (SUCCEEDED(all->Item(i, &d)) && SUCCEEDED(d->OpenPropertyStore(STGM_READ, &props)) &&
-                SUCCEEDED(props->GetValue(PKEY_Device_FriendlyName, &name)) && name.vt == VT_LPWSTR &&
-                wcsstr(name.pwszVal, L"CABLE Input"))
-                cable = d;
-            PropVariantClear(&name);
-        }
-        if (!cable) return false;
-        WAVEFORMATEX f{WAVE_FORMAT_PCM, 1, 48000, 96000, 2, 16, 0};
-        return SUCCEEDED(cable->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, &client)) &&
-               SUCCEEDED(client->Initialize(AUDCLNT_SHAREMODE_SHARED,
-                                            AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
-                                            1000000 /* 100 ms */, 0, &f, nullptr)) &&
-               SUCCEEDED(client->GetBufferSize(&frames)) && SUCCEEDED(client->GetService(IID_PPV_ARGS(&render))) &&
-               SUCCEEDED(client->Start());
+        dev = CreateFileW(L"\\\\.\\CamicMic", GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        return dev != INVALID_HANDLE_VALUE;
     }
 
     void play(const std::vector<uint8_t>& pcm) {
-        UINT32 n = UINT32(pcm.size() / 2), queued;
-        BYTE* p;
-        if (!render || FAILED(client->GetCurrentPadding(&queued))) return;
-        if (queued > 2880 || queued + n > frames) return;  // over 60 ms queued: drop so latency cannot grow
-        if (SUCCEEDED(render->GetBuffer(n, &p))) {
-            memcpy(p, pcm.data(), n * 2);
-            render->ReleaseBuffer(n, 0);
-        }
+        DWORD n;
+        pcm16_to_mic(pcm.data(), pcm.size(), mic);
+        WriteFile(dev, mic.data(), DWORD(mic.size() * sizeof(int32_t)), &n, nullptr);  // driver drops audio past 60 ms
     }
 
     ~Audio() {
-        if (client) client->Stop();
+        if (dev != INVALID_HANDLE_VALUE) CloseHandle(dev);
     }
 };
 
@@ -225,7 +191,7 @@ static void run(std::wstring host) {
         Audio audio;
         Decoder dec;
         bool audio_ok = audio.init(), video_ok = dec.init();
-        status(std::wstring(L"Connected. ") + (audio_ok ? L"Mic -> CABLE Output. " : L"VB-CABLE not found, no audio. ") +
+        status(std::wstring(L"Connected. ") + (audio_ok ? L"Mic -> Camic Phone Microphone. " : L"Camic mic driver not installed, no audio. ") +
                (video_ok ? L"" : L"H.264 decoder failed, no video."));
 
         auto read = [s](uint8_t* p, size_t n) {

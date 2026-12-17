@@ -4,3 +4,7 @@ android/app/build/
 android/local.properties
 windows/build/
 dist/
+windows/driver/packages/
+windows/driver/x64/
+windows/driver/Source/*/x64/
+windows/driver/Package/x64/

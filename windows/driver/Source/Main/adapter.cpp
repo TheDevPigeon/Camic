@@ -52,6 +52,58 @@ DWORD g_DoNotCreateDataFiles = 1;  // default is off.
 DWORD g_DisableToneGenerator = 0;  // default is to generate tones.
 UNICODE_STRING g_RegistryPath;      // This is used to store the registry settings path for the driver
 
+//
+// Camic: \\.\CamicMic control device. camic.exe writes the phone's audio to it and the
+// mic capture stream reads it back (CamicMicRead). It lives for the driver's whole lifetime,
+// so after an uninstall or update the driver stays loaded until the next reboot.
+//
+#include <wdmsec.h>
+#include "camicmic.h"
+
+static CamicRing        g_CamicRing;
+static KSPIN_LOCK       g_CamicLock;
+static PDEVICE_OBJECT   g_CamicDevice;
+static PDRIVER_DISPATCH g_PcDispatch[IRP_MJ_MAXIMUM_FUNCTION + 1];
+static const GUID       g_CamicDeviceClass = {0x8a3f2c61, 0x5b7e, 0x4d19, {0x9c, 0x2a, 0x4e, 0x71, 0xd3, 0x0b, 0x86, 0xf5}};
+
+#pragma code_seg()
+void CamicMicRead(_Out_writes_bytes_(n) BYTE* p, _In_ ULONG n)
+{
+    KIRQL irql;
+    KeAcquireSpinLock(&g_CamicLock, &irql);
+    g_CamicRing.Read(p, n);
+    KeReleaseSpinLock(&g_CamicLock, irql);
+}
+
+_Dispatch_type_(IRP_MJ_CREATE)
+_Dispatch_type_(IRP_MJ_CLOSE)
+_Dispatch_type_(IRP_MJ_WRITE)
+DRIVER_DISPATCH CamicDispatch;
+
+#pragma code_seg()
+NTSTATUS CamicDispatch(_In_ DEVICE_OBJECT* DeviceObject, _Inout_ IRP* Irp)
+{
+    IO_STACK_LOCATION* stack = IoGetCurrentIrpStackLocation(Irp);
+    if (DeviceObject != g_CamicDevice)
+    {
+        return g_PcDispatch[stack->MajorFunction](DeviceObject, Irp);  // PortCls device: unchanged path
+    }
+
+    ULONG_PTR written = 0;
+    if (stack->MajorFunction == IRP_MJ_WRITE && Irp->AssociatedIrp.SystemBuffer != NULL)
+    {
+        KIRQL irql;
+        KeAcquireSpinLock(&g_CamicLock, &irql);
+        g_CamicRing.Write(static_cast<const unsigned char*>(Irp->AssociatedIrp.SystemBuffer), stack->Parameters.Write.Length);
+        KeReleaseSpinLock(&g_CamicLock, irql);
+        written = stack->Parameters.Write.Length;
+    }
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    Irp->IoStatus.Information = written;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return STATUS_SUCCESS;
+}
+
 //-----------------------------------------------------------------------------
 // Functions
 //-----------------------------------------------------------------------------
@@ -339,6 +391,44 @@ Return Value:
     // To intercept stop/remove/surprise-remove.
     //
     DriverObject->MajorFunction[IRP_MJ_PNP] = PnpHandler;
+
+    //
+    // Camic: route create/close/write through CamicDispatch, which hands PortCls its own IRPs.
+    //
+    {
+        static const UCHAR hooked[] = { IRP_MJ_CREATE, IRP_MJ_CLOSE, IRP_MJ_WRITE };
+        for (ULONG i = 0; i < ARRAYSIZE(hooked); i++)
+        {
+            g_PcDispatch[hooked[i]] = DriverObject->MajorFunction[hooked[i]];
+            DriverObject->MajorFunction[hooked[i]] = CamicDispatch;
+        }
+
+        UNICODE_STRING name = RTL_CONSTANT_STRING(L"\\Device\\CamicMic");
+        UNICODE_STRING link = RTL_CONSTANT_STRING(L"\\DosDevices\\CamicMic");
+        // SYSTEM and administrators: full access. Signed-in (interactive) users: read/write.
+        UNICODE_STRING sddl = RTL_CONSTANT_STRING(L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)");
+        PDEVICE_OBJECT device = NULL;
+
+        KeInitializeSpinLock(&g_CamicLock);
+        NTSTATUS camicStatus = IoCreateDeviceSecure(DriverObject, 0, &name, FILE_DEVICE_UNKNOWN, FILE_DEVICE_SECURE_OPEN,
+                                                    FALSE, &sddl, &g_CamicDeviceClass, &device);
+        if (NT_SUCCESS(camicStatus))
+        {
+            camicStatus = IoCreateSymbolicLink(&link, &name);
+            if (NT_SUCCESS(camicStatus))
+            {
+                device->Flags |= DO_BUFFERED_IO;
+                device->Flags &= ~DO_DEVICE_INITIALIZING;
+                g_CamicDevice = device;
+            }
+            else
+            {
+                IoDeleteDevice(device);
+            }
+        }
+        // On failure the microphone still works but stays silent; camic.exe reports the driver as missing.
+        DPF(D_TERSE, ("[CamicMic control device 0x%x]", camicStatus));
+    }
 
     //
     // Hook the port class unload function
@@ -740,10 +830,8 @@ Return Value:
     IF_FAILED_JUMP(ntStatus, Exit);
 
     //
-    // Install wave+topology filters for render devices
+    // Camic: the sample's virtual speaker is not installed; only the microphone is.
     //
-    ntStatus = InstallAllRenderFilters(DeviceObject, Irp, pAdapterCommon);
-    IF_FAILED_JUMP(ntStatus, Exit);
 
     //
     // Install wave+topology filters for capture devices

@@ -1,5 +1,6 @@
 #undef NDEBUG  // keep asserts in Release builds
 #include "core.h"
+#include "driver/Source/Inc/camicmic.h"
 #include <cassert>
 #include <cstdio>
 #include <memory>
@@ -53,6 +54,31 @@ int main() {
     write_frame(shared.get(), out.get());
     auto got = std::make_unique<uint8_t[]>(kFrameBytes);
     assert(read_shared(shared.get(), got.get()) && got[0] == 16 && got[kFrameBytes - 1] == 128);
+
+    // pcm16_to_mic: mono int16 -> stereo int32 at full scale, odd trailing byte ignored.
+    const uint8_t pcm[] = {0x01, 0x00, 0x00, 0x80, 0xFF, 0x7F, 0x42};
+    std::vector<int32_t> mic;
+    pcm16_to_mic(pcm, sizeof pcm, mic);
+    assert(mic == std::vector<int32_t>({65536, 65536, INT32_MIN, INT32_MIN, 32767 * 65536, 32767 * 65536}));
+
+    // CamicRing: FIFO order, silence on underrun, oldest dropped past kCap, wrap past kSize.
+    auto ring = std::make_unique<CamicRing>();
+    ring->head = ring->tail = 0;
+    std::vector<uint8_t> in(CamicRing::kCap * 3), outb(CamicRing::kCap + 16, 0xAA);
+    for (size_t i = 0; i < in.size(); i++) in[i] = uint8_t(i * 7);
+    ring->Write(in.data(), 21);  // trimmed to 16 (whole frames)
+    ring->Read(outb.data(), 24);
+    assert(memcmp(outb.data(), in.data(), 16) == 0 && outb[16] == 0 && outb[23] == 0);
+    for (int round = 0; round < 10; round++) {  // pushes head well past kSize
+        ring->Write(in.data(), CamicRing::kCap);
+        ring->Write(in.data() + CamicRing::kCap, 800);  // over cap: oldest 800 bytes dropped
+        ring->Read(outb.data(), CamicRing::kCap + 16);
+        assert(memcmp(outb.data(), in.data() + 800, CamicRing::kCap) == 0 && outb[CamicRing::kCap] == 0);
+    }
+    assert(ring->head > CamicRing::kSize && ring->head == ring->tail);
+    ring->Write(in.data(), CamicRing::kCap * 3);  // one huge write keeps only its newest kCap bytes
+    ring->Read(outb.data(), CamicRing::kCap);
+    assert(memcmp(outb.data(), in.data() + CamicRing::kCap * 2, CamicRing::kCap) == 0);
 
     puts("core_test: all passed");
 }
